@@ -104,7 +104,7 @@ object Weather {
         "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
             "&current=temperature_2m,relative_humidity_2m,wind_speed_10m" +
             "&hourly=temperature_2m,relative_humidity_2m,wind_speed_10m,wind_gusts_10m,precipitation_probability" +
-            "&timezone=auto&forecast_days=2&wind_speed_unit=kmh"
+            "&timezone=auto&forecast_days=4&wind_speed_unit=kmh"
 
     /** Network call. Run off the main thread. */
     fun download(lat: Double, lon: Double): String {
