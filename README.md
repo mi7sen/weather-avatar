@@ -10,6 +10,16 @@ Android app and home-screen widget. It checks the weather at your location every
 | Humidity | 75% or more |
 | Wind | Steady wind over 40 km/h |
 | Rain | Chance over 50% |
+| Heat | 45 °C or more |
+| Dust / poor air | PM10 150 µg/m³ or more (avatar wears a mask) |
+
+Each alert, the morning summary and the kids' outfit can be switched on or off in the app.
+
+## Kids
+Next school morning (Sunday to Thursday) at 07:00: below 13 °C warm coat, below 20 °C hoodie, else uniform only.
+
+## Updates
+The app checks this repo's latest release when opened and shows an Update button.
 
 - Morning summary at 07:00.
 - New alerts between 23:00 and 07:00 wait for the morning summary.

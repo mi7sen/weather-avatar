@@ -14,6 +14,11 @@ object Rules {
     const val WIND_OVER = 40.0       // km/h, steady wind
     const val RAIN_OVER = 50.0       // % chance
     const val HOT_ABOVE = 28.0       // °C, outfit only
+    const val HEAT_ABOVE = 45.0      // °C, heat warning
+    const val DUST_PM10 = 150.0      // µg/m³, dust / poor air
+    const val KIDS_HOODIE_BELOW = 20.0
+    const val KIDS_COAT_BELOW = 13.0
+    const val SCHOOL_HOUR = 7
     const val HUMID_OUTFIT_MIN_TEMP = 24.0
     const val MORNING_HOUR = 7
     const val QUIET_FROM = 23        // no alert pop-ups 23:00 to 06:59
@@ -29,13 +34,21 @@ data class Hour(
     val rain: Double,
 )
 
+data class AirHour(val time: LocalDateTime, val pm10: Double, val dust: Double)
+
 data class Forecast(
     val nowTemp: Double,
     val nowHumidity: Double,
     val nowWind: Double,
     val hours: List<Hour>,
     val now: LocalDateTime,
+    val air: List<AirHour> = emptyList(),
 ) {
+    fun airNext(count: Int): List<AirHour> {
+        val start = now.withMinute(0).withSecond(0).withNano(0)
+        return air.filter { !it.time.isBefore(start) }.take(count)
+    }
+
     /** Hours from the current hour onward, for [count] hours. */
     fun next(count: Int): List<Hour> {
         val start = now.withMinute(0).withSecond(0).withNano(0)
@@ -50,6 +63,25 @@ data class Forecast(
 }
 
 data class Alert(val key: String, val title: String, val text: String, val strong: Boolean = false)
+
+/** All alert types, for the on/off switches. */
+val ALERT_TYPES = listOf(
+    "cool" to "Cool: below 13 °C",
+    "cold" to "Cold: below 8 °C",
+    "heat" to "Heat: 45 °C or more",
+    "humid" to "Humidity: 75% or more",
+    "wind" to "Wind: steady over 40 km/h",
+    "rain" to "Rain: chance over 50%",
+    "dust" to "Dust / poor air: PM10 150+",
+)
+
+enum class KidOutfit(val key: String, val wear: String) {
+    TEE("tee", "School uniform, no jacket"),
+    HOODIE("hoodie", "Hoodie or light jacket"),
+    COAT("coat", "Warm coat, hat and scarf"),
+}
+
+data class KidsMorning(val date: java.time.LocalDate, val temp: Double, val outfit: KidOutfit)
 
 enum class Outfit(val key: String, val title: String, val wear: String) {
     HOT("hot", "Hot", "T-shirt, shorts and sunglasses"),
@@ -87,7 +119,39 @@ object Weather {
         }
     }
 
-    fun parse(json: String): Forecast {
+    fun airUrl(lat: Double, lon: Double): String =
+        "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=$lat&longitude=$lon" +
+            "&hourly=pm10,dust&timezone=auto&forecast_days=2"
+
+    /** Network call. Run off the main thread. */
+    fun downloadAir(lat: Double, lon: Double): String {
+        val c = URL(airUrl(lat, lon)).openConnection() as HttpURLConnection
+        c.connectTimeout = 15000
+        c.readTimeout = 15000
+        try {
+            if (c.responseCode != 200) throw RuntimeException("HTTP ${c.responseCode}")
+            return c.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    fun parseAir(json: String?): List<AirHour> {
+        if (json == null) return emptyList()
+        return try {
+            val h = JSONObject(json).getJSONObject("hourly")
+            val times = h.getJSONArray("time")
+            val pm = h.getJSONArray("pm10")
+            val du = h.getJSONArray("dust")
+            (0 until times.length()).map { i ->
+                AirHour(LocalDateTime.parse(times.getString(i)), pm.optDouble(i, 0.0), du.optDouble(i, 0.0))
+            }
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    fun parse(json: String, airJson: String? = null): Forecast {
         val o = JSONObject(json)
         val cur = o.getJSONObject("current")
         val h = o.getJSONObject("hourly")
@@ -113,6 +177,7 @@ object Weather {
             cur.optDouble("wind_speed_10m", 0.0),
             hours,
             LocalDateTime.parse(cur.getString("time")),
+            parseAir(airJson),
         )
     }
 
@@ -131,6 +196,20 @@ object Weather {
         } else if (firstCool != null) {
             out += Alert("cool", "Cool: below 13 °C",
                 "From ${firstCool.time.format(TF)}. Low ${r(minH.temp)} °C at ${minH.time.format(TF)}. Take a light jacket.")
+        }
+        val maxH = hs.maxBy { it.temp }
+        if (maxH.temp >= Rules.HEAT_ABOVE) {
+            out += Alert("heat", "Heat: ${r(maxH.temp)} °C",
+                "45 °C or more today. Peak at ${maxH.time.format(TF)}. Drink water every hour. Stay out of the sun 11:00–16:00.", strong = true)
+        }
+        val air = f.airNext(24)
+        if (air.isNotEmpty()) {
+            val worst = air.maxBy { it.pm10 }
+            if (worst.pm10 >= Rules.DUST_PM10) {
+                val first = air.first { it.pm10 >= Rules.DUST_PM10 }
+                out += Alert("dust", "Dust: PM10 ${r(worst.pm10)} µg/m³",
+                    "Poor air from ${first.time.format(TF)}. Worst at ${worst.time.format(TF)}. Wear a mask and keep windows shut.", strong = true)
+            }
         }
         val hum = hs.maxBy { it.humidity }
         if (hum.humidity >= Rules.HUMID_AT) {
@@ -168,6 +247,28 @@ object Weather {
             max > Rules.HOT_ABOVE -> Outfit.HOT
             else -> Outfit.MILD
         }
+    }
+
+    /** True when dust is forecast for the rest of today: the avatar wears a mask. */
+    fun dustToday(f: Forecast): Boolean {
+        val hs = f.today()
+        if (hs.isEmpty()) return false
+        val end = hs.last().time
+        return f.airNext(24).any { !it.time.isAfter(end) && it.pm10 >= Rules.DUST_PM10 }
+    }
+
+    /** Next school morning (Sunday to Thursday) at 07:00 within the forecast. */
+    fun kids(f: Forecast): KidsMorning? {
+        var d = if (f.now.hour < Rules.SCHOOL_HOUR + 1) f.now.toLocalDate() else f.now.toLocalDate().plusDays(1)
+        while (d.dayOfWeek == java.time.DayOfWeek.FRIDAY || d.dayOfWeek == java.time.DayOfWeek.SATURDAY) d = d.plusDays(1)
+        val at = d.atTime(Rules.SCHOOL_HOUR, 0)
+        val h = f.hours.firstOrNull { it.time == at } ?: return null
+        val o = when {
+            h.temp < Rules.KIDS_COAT_BELOW -> KidOutfit.COAT
+            h.temp < Rules.KIDS_HOODIE_BELOW -> KidOutfit.HOODIE
+            else -> KidOutfit.TEE
+        }
+        return KidsMorning(d, h.temp, o)
     }
 
     /** One line saying why this outfit. */

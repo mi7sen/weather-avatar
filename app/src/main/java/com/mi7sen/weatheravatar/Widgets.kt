@@ -14,8 +14,8 @@ import java.util.Locale
 
 const val FRAMES = 6
 
-fun frameId(ctx: Context, outfit: Outfit, i: Int): Int =
-    ctx.resources.getIdentifier("av_${outfit.key}_$i", "drawable", ctx.packageName)
+fun frameId(ctx: Context, outfit: Outfit, i: Int, dust: Boolean = false): Int =
+    ctx.resources.getIdentifier("av_${outfit.key}_${if (dust) "dust_" else ""}$i", "drawable", ctx.packageName)
 
 class LargeWidget : AppWidgetProvider() {
     override fun onUpdate(ctx: Context, mgr: AppWidgetManager, ids: IntArray) {
@@ -41,7 +41,8 @@ object Widgets {
         val store = Store(ctx)
         val f = store.forecast()
         val outfit = f?.let { Weather.outfit(it) } ?: Outfit.MILD
-        val alerts = f?.let { Weather.alerts(it) } ?: emptyList()
+        val alerts = f?.let { Weather.alerts(it).filter { a -> store.isOn(a.key) } } ?: emptyList()
+        val dust = f?.let { Weather.dustToday(it) } ?: false
         val open = PendingIntent.getActivity(
             ctx, 0, Intent(ctx, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
@@ -57,10 +58,10 @@ object Widgets {
         // Large 4x2
         mgr.getAppWidgetIds(ComponentName(ctx, LargeWidget::class.java)).forEach { id ->
             val v = RemoteViews(ctx.packageName, R.layout.widget_large)
-            setFrames(ctx, v, outfit)
+            setFrames(ctx, v, outfit, dust)
             v.setTextViewText(R.id.temp, temp)
             v.setTextViewText(R.id.hilo, if (hi != null) "H $hi° · L $lo°" else "Open the app once")
-            v.setTextViewText(R.id.wear, "Wear: " + outfit.wear.lowercase())
+            v.setTextViewText(R.id.wear, "Wear: " + outfit.wear.lowercase() + if (dust) ", mask" else "")
             v.setTextViewText(R.id.updated, "Updated $updated")
             chip(v, R.id.chip1, alerts.getOrNull(0))
             chip(v, R.id.chip2, alerts.getOrNull(1))
@@ -70,7 +71,7 @@ object Widgets {
         // Small 2x2
         mgr.getAppWidgetIds(ComponentName(ctx, SmallWidget::class.java)).forEach { id ->
             val v = RemoteViews(ctx.packageName, R.layout.widget_small)
-            setFrames(ctx, v, outfit)
+            setFrames(ctx, v, outfit, dust)
             v.setTextViewText(R.id.temp, temp)
             v.setTextViewText(R.id.lo, if (lo != null) "L $lo°" else "")
             v.setViewVisibility(R.id.dot, if (alerts.isNotEmpty()) View.VISIBLE else View.INVISIBLE)
@@ -79,8 +80,8 @@ object Widgets {
         }
     }
 
-    private fun setFrames(ctx: Context, v: RemoteViews, o: Outfit) {
-        for (i in 0 until FRAMES) v.setImageViewResource(frameViews[i], frameId(ctx, o, i))
+    private fun setFrames(ctx: Context, v: RemoteViews, o: Outfit, dust: Boolean) {
+        for (i in 0 until FRAMES) v.setImageViewResource(frameViews[i], frameId(ctx, o, i, dust))
     }
 
     private fun chip(v: RemoteViews, id: Int, a: Alert?) {

@@ -20,6 +20,13 @@ class Store(ctx: Context) {
         get() = p.getString("json", null)
         set(v) = p.edit().putString("json", v).apply()
 
+    var airJson: String?
+        get() = p.getString("air", null)
+        set(v) = p.edit().putString("air", v).apply()
+
+    fun isOn(key: String): Boolean = p.getBoolean("on_$key", true)
+    fun setOn(key: String, on: Boolean) = p.edit().putBoolean("on_$key", on).apply()
+
     var updatedAt: Long
         get() = p.getLong("updated", 0L)
         set(v) = p.edit().putLong("updated", v).apply()
@@ -45,7 +52,7 @@ class Store(ctx: Context) {
     fun hasLocation() = !lat.isNaN() && !lon.isNaN()
 
     fun forecast(): Forecast? = try {
-        json?.let { Weather.parse(it) }
+        json?.let { Weather.parse(it, airJson) }
     } catch (e: Exception) {
         null
     }

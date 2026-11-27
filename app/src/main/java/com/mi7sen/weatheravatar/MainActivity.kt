@@ -16,7 +16,11 @@ import android.view.View
 import android.widget.Button
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.Switch
 import android.widget.TextView
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 import android.widget.Toast
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -33,7 +37,7 @@ class MainActivity : Activity() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private lateinit var store: Store
-    private var shownOutfit: Outfit? = null
+    private var shownOutfit: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -45,7 +49,9 @@ class MainActivity : Activity() {
         findViewById<Button>(R.id.refresh).setOnClickListener { refresh(true) }
         findViewById<Button>(R.id.battery).setOnClickListener { askBattery() }
         render()
+        renderSettings()
         askPermissions()
+        checkUpdate()
     }
 
     override fun onResume() {
@@ -86,27 +92,30 @@ class MainActivity : Activity() {
         val sub = findViewById<TextView>(R.id.sub)
         if (f == null) {
             sub.text = if (store.hasLocation()) "No data yet. Tap Refresh now." else "Waiting for location permission"
-            showAvatar(Outfit.MILD)
+            showAvatar(Outfit.MILD, false)
             return
         }
         val upd = SimpleDateFormat("EEE d MMM · HH:mm", Locale.US).format(Date(store.updatedAt))
         sub.text = "Current location · updated $upd"
 
         val o = Weather.outfit(f)
-        showAvatar(o)
-        findViewById<TextView>(R.id.wear).text = o.wear
-        findViewById<TextView>(R.id.reason).text = Weather.reason(f, o)
+        val dust = Weather.dustToday(f)
+        showAvatar(o, dust)
+        findViewById<TextView>(R.id.wear).text = o.wear + if (dust) ", plus a mask" else ""
+        findViewById<TextView>(R.id.reason).text = Weather.reason(f, o) + if (dust) " Dust in the air today." else ""
+        renderKids(f)
 
         renderStats(f)
         renderHourly(f)
         renderAlerts(f)
     }
 
-    private fun showAvatar(o: Outfit) {
-        if (shownOutfit == o) return
-        shownOutfit = o
+    private fun showAvatar(o: Outfit, dust: Boolean) {
+        val tag = o.key + dust
+        if (shownOutfit == tag) return
+        shownOutfit = tag
         val anim = AnimationDrawable()
-        for (i in 0 until FRAMES) anim.addFrame(getDrawable(frameId(this, o, i))!!, 180)
+        for (i in 0 until FRAMES) anim.addFrame(getDrawable(frameId(this, o, i, dust))!!, 180)
         anim.isOneShot = false
         val iv = findViewById<ImageView>(R.id.avatar)
         iv.setImageDrawable(anim)
@@ -188,13 +197,15 @@ class MainActivity : Activity() {
         head.addView(text("Next 24 hours", 12f, R.color.muted))
         box.addView(head, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
 
-        val active = Weather.alerts(f).associateBy { it.key }
+        val active = Weather.alerts(f).filter { store.isOn(it.key) }.associateBy { it.key }
         val rows = listOf(
             Triple("Cool", "Below 13 °C", active["cool"] ?: active["cold"]),
             Triple("Cold", "Below 8 °C", active["cold"]),
             Triple("Humidity", "75% or more", active["humid"]),
             Triple("Wind", "Steady over 40 km/h", active["wind"]),
             Triple("Rain", "Chance over 50%", active["rain"]),
+            Triple("Heat", "45 °C or more", active["heat"]),
+            Triple("Dust / poor air", "PM10 150 µg/m³ or more", active["dust"]),
         )
         rows.forEach { (name, rule, a) ->
             val row = LinearLayout(this).apply {
@@ -214,6 +225,104 @@ class MainActivity : Activity() {
             box.addView(View(this).apply { setBackgroundColor(getColor(R.color.line)) }, LinearLayout.LayoutParams(-1, dp(1)))
             box.addView(row)
         }
+    }
+
+    private fun renderKids(f: Forecast) {
+        val box = findViewById<LinearLayout>(R.id.kids)
+        box.removeAllViews()
+        val k = Weather.kids(f)
+        if (!store.isOn("kids") || k == null) {
+            box.visibility = View.GONE
+            return
+        }
+        box.visibility = View.VISIBLE
+        val day = if (k.date == f.now.toLocalDate()) "Today" else
+            k.date.dayOfWeek.getDisplayName(java.time.format.TextStyle.FULL, Locale.US)
+        box.addView(text("KIDS · SCHOOL MORNING", 12f, R.color.amber, bold = true).apply { letterSpacing = 0.06f })
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        listOf("girl", "boy").forEach { g ->
+            val iv = ImageView(this).apply {
+                setImageResource(resources.getIdentifier("kid_${g}_${k.outfit.key}", "drawable", packageName))
+                scaleType = ImageView.ScaleType.FIT_END
+                contentDescription = "Kid outfit"
+            }
+            row.addView(iv, LinearLayout.LayoutParams(dp(56), dp(98)).apply { marginEnd = dp(6) })
+        }
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(text(k.outfit.wear, 18f, R.color.text, bold = true))
+        col.addView(text("$day 07:00 · ${Weather.r(k.temp)} °C", 13f, R.color.soft).apply { setPadding(0, dp(4), 0, 0) })
+        row.addView(col, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(10) })
+        box.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+    }
+
+    private fun renderSettings() {
+        val box = findViewById<LinearLayout>(R.id.settings)
+        box.removeAllViews()
+        box.addView(text("Notifications", 16f, R.color.text, bold = true), LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
+        val items = ALERT_TYPES + listOf(
+            "summary" to "Morning summary at 07:00",
+            "kids" to "Kids' school outfit",
+        )
+        items.forEach { (key, label) ->
+            val sw = Switch(this).apply {
+                text = label
+                textSize = 14f
+                setTextColor(getColor(R.color.text))
+                isChecked = store.isOn(key)
+                minHeight = dp(48)
+                setOnCheckedChangeListener { _, on ->
+                    store.setOn(key, on)
+                    render()
+                    Widgets.updateAll(this@MainActivity)
+                }
+            }
+            box.addView(sw, LinearLayout.LayoutParams(-1, -2))
+        }
+    }
+
+    // ---------------------------------------------------------------- updates
+
+    private fun currentVersion(): String = try {
+        packageManager.getPackageInfo(packageName, 0).versionName ?: "0"
+    } catch (e: Exception) {
+        "0"
+    }
+
+    private fun checkUpdate() {
+        scope.launch {
+            val latest = withContext(Dispatchers.IO) {
+                try {
+                    val c = URL("https://api.github.com/repos/mi7sen/weather-avatar/releases/latest").openConnection() as HttpURLConnection
+                    c.connectTimeout = 10000
+                    c.readTimeout = 10000
+                    c.setRequestProperty("Accept", "application/vnd.github+json")
+                    val body = c.inputStream.bufferedReader().use { it.readText() }
+                    c.disconnect()
+                    JSONObject(body).getString("tag_name").removePrefix("v")
+                } catch (e: Exception) {
+                    null
+                }
+            } ?: return@launch
+            if (newer(latest, currentVersion())) {
+                findViewById<LinearLayout>(R.id.update).visibility = View.VISIBLE
+                findViewById<TextView>(R.id.updateText).text = "New version $latest is ready."
+                findViewById<Button>(R.id.updateBtn).setOnClickListener {
+                    startActivity(Intent(Intent.ACTION_VIEW,
+                        Uri.parse("https://github.com/mi7sen/weather-avatar/releases/latest/download/WeatherAvatar.apk")))
+                }
+            }
+        }
+    }
+
+    private fun newer(a: String, b: String): Boolean {
+        val x = a.split(".").map { it.toIntOrNull() ?: 0 }
+        val y = b.split(".").map { it.toIntOrNull() ?: 0 }
+        for (i in 0 until maxOf(x.size, y.size)) {
+            val p = x.getOrElse(i) { 0 }
+            val q = y.getOrElse(i) { 0 }
+            if (p != q) return p > q
+        }
+        return false
     }
 
     private fun text(s: String, sp: Float, color: Int, bold: Boolean = false) = TextView(this).apply {

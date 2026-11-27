@@ -42,11 +42,11 @@ class CheckWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx,
             return if (runAttemptCount < 3) Result.retry() else Result.failure()
         }
         val f = store.forecast() ?: return Result.success()
-        val alerts = Weather.alerts(f)
+        val alerts = Weather.alerts(f).filter { store.isOn(it.key) }
         val keys = alerts.map { it.key }.toSet()
 
         if (morning) {
-            Notifier.summary(ctx, f, alerts)
+            if (store.isOn("summary")) Notifier.summary(ctx, f, alerts, store.isOn("kids"))
             store.heldKeys = emptySet()
             Scheduler.scheduleMorning(ctx)
         } else if (!silent) {
@@ -78,6 +78,10 @@ class CheckWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx,
             val json = Weather.download(store.lat, store.lon)
             Weather.parse(json) // validate before saving
             store.json = json
+            try {
+                store.airJson = Weather.downloadAir(store.lat, store.lon)
+            } catch (_: Exception) {
+            }
             store.updatedAt = System.currentTimeMillis()
             Widgets.updateAll(ctx)
         }
@@ -161,7 +165,7 @@ object Notifier {
         }
     }
 
-    fun summary(ctx: Context, f: Forecast, alerts: List<Alert>) {
+    fun summary(ctx: Context, f: Forecast, alerts: List<Alert>, kids: Boolean) {
         if (!allowed(ctx)) return
         channels(ctx)
         val o = Weather.outfit(f)
@@ -173,6 +177,10 @@ object Notifier {
             append(Weather.reason(f, o))
             if (alerts.isEmpty()) append("\nNo alerts today.")
             alerts.forEach { append("\n• ").append(it.title).append(". ").append(it.text) }
+            val k = if (kids) Weather.kids(f) else null
+            if (k != null && k.date == f.now.toLocalDate()) {
+                append("\nKids: ").append(k.outfit.wear.lowercase()).append(" (").append(Weather.r(k.temp)).append(" °C at 07:00).")
+            }
         }
         val n = NotificationCompat.Builder(ctx, CH_SUMMARY)
             .setSmallIcon(R.drawable.ic_notify)
