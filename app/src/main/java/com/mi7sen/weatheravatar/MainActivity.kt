@@ -205,7 +205,7 @@ class MainActivity : Activity() {
             Triple("Wind", "Steady over 40 km/h", active["wind"]),
             Triple("Rain", "Chance over 50%", active["rain"]),
             Triple("Heat", "45 °C or more", active["heat"]),
-            Triple("Dust / poor air", "PM10 150 µg/m³ or more", active["dust"]),
+            Triple("Dust storm", "PM10 1000 µg/m³ or more", active["dust"]),
         )
         rows.forEach { (name, rule, a) ->
             val row = LinearLayout(this).apply {

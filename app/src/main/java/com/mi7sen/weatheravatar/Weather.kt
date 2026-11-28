@@ -15,7 +15,7 @@ object Rules {
     const val RAIN_OVER = 50.0       // % chance
     const val HOT_ABOVE = 28.0       // °C, outfit only
     const val HEAT_ABOVE = 45.0      // °C, heat warning
-    const val DUST_PM10 = 150.0      // µg/m³, dust / poor air
+    const val DUST_PM10 = 1000.0     // µg/m³, severe dust storm only
     const val KIDS_HOODIE_BELOW = 20.0
     const val KIDS_COAT_BELOW = 13.0
     const val SCHOOL_HOUR = 7
@@ -72,13 +72,13 @@ val ALERT_TYPES = listOf(
     "humid" to "Humidity: 75% or more",
     "wind" to "Wind: steady over 40 km/h",
     "rain" to "Rain: chance over 50%",
-    "dust" to "Dust / poor air: PM10 150+",
+    "dust" to "Dust storm: PM10 1000+ µg/m³",
 )
 
 enum class KidOutfit(val key: String, val wear: String) {
-    TEE("tee", "School uniform, no jacket"),
-    HOODIE("hoodie", "Hoodie or light jacket"),
-    COAT("coat", "Warm coat, hat and scarf"),
+    TEE("tee", "Uniform polo only"),
+    HOODIE("hoodie", "School jumper"),
+    COAT("coat", "Jumper and zip hoodie"),
 }
 
 data class KidsMorning(val date: java.time.LocalDate, val temp: Double, val outfit: KidOutfit)
@@ -207,8 +207,8 @@ object Weather {
             val worst = air.maxBy { it.pm10 }
             if (worst.pm10 >= Rules.DUST_PM10) {
                 val first = air.first { it.pm10 >= Rules.DUST_PM10 }
-                out += Alert("dust", "Dust: PM10 ${r(worst.pm10)} µg/m³",
-                    "Poor air from ${first.time.format(TF)}. Worst at ${worst.time.format(TF)}. Wear a mask and keep windows shut.", strong = true)
+                out += Alert("dust", "Dust storm: PM10 ${r(worst.pm10)} µg/m³",
+                    "Severe dust from ${first.time.format(TF)}. Worst at ${worst.time.format(TF)}. Wear a mask and keep windows shut.", strong = true)
             }
         }
         val hum = hs.maxBy { it.humidity }
